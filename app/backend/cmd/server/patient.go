@@ -122,6 +122,7 @@ type PatientStudyShareRequest struct {
 	MaxUses          int    `json:"max_uses,omitempty"`
 	RecipientLabel   string `json:"recipient_label,omitempty"`
 	RecipientContact string `json:"recipient_contact,omitempty"`
+	AllowDownload    bool   `json:"allow_download,omitempty"`
 }
 
 type PatientStudyShareResponse struct {
@@ -1123,6 +1124,7 @@ func (a *App) handlePatientStudyShare(w http.ResponseWriter, r *http.Request) {
 		reqBody,
 		r,
 		time.Time{},
+		"",
 	)
 	if err != nil {
 		http.Error(w, "failed to create share link", http.StatusInternalServerError)

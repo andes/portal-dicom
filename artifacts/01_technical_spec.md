@@ -209,7 +209,7 @@ Proveer un portal operativo mínimo capaz de:
   - `andes.go` — enriquecimiento de prestaciones (REST/Mongo).
   - `identity.go` — `PatientIdentitySource`/`ProfessionalIdentitySource`/`PrestacionLookupSource` y sus implementaciones (Mongo/LDAP/LocalSeed/Composite/Retrying/Unavailable).
   - `health.go` — health y system events (SSE).
-  - `share.go` — share links + QR.
+  - `share.go` — share links + QR, landing `/share` (selector si es descargable), `/share/view` y `/share/download` (ZIP DICOM por link, cuota del profesional creador).
   - `email.go` — SMTP + códigos.
   - `migrations.go` — migraciones SQL.
   - `util.go` — helpers de formato/normalización compartidos.

@@ -99,6 +99,8 @@ Allow a patient to see only their authorized studies and open one selected study
 - The share QR dialog should preserve readable spacing on mobile and desktop: the footer actions must wrap without forcing narrow equal-width columns, and the dialog content must not overflow horizontally.
 - In the share QR dialog, `Compartir por WhatsApp` should use the same emphasized visual treatment as other preferred patient CTAs such as `Vista previa`.
 - In mobile widths, the share QR dialog header should stack vertically so the `Cerrar` action does not compress the title or body copy.
+- Creating a share link asks whether the recipient may also download the DICOM ZIP (`Aceptar` = view and download, `Cancelar` = view only). This prompt is a placeholder until the share options are designed.
+- A downloadable share link opens on `/share?t=` with a chooser: `Ver imágenes` (`/share/view`, consumes a use and opens the viewer) and `Descargar DICOM (ZIP)` (`/share/download`, streams the ZIP, does not consume a use). Links without download keep opening the viewer directly.
 
 ### Allowed Fields In The List
 

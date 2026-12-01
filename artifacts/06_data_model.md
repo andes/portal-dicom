@@ -360,6 +360,8 @@ Key fields:
 
 An operator cache delete does not remove the row. It sets `cache_status` back to `not_local`, clears `orthanc_study_id` and the completeness columns, and leaves `locations_json`. The same operation moves matching `patient_study_access` rows from `available_local` to `pending_retrieve` and revokes active `study_share_links` for that `study_instance_uid`. `qido_study_cache` and `retrieve_jobs` stay.
 
+`study_share_links` has two columns added by migration `015_add_share_download.sql`: `allow_download` (boolean, default `false`) and `created_by_physician_id` (uuid, nullable, FK to `physicians(id)` with `ON DELETE SET NULL`). Physician links (`patient_id` NULL) charge recipient downloads to `created_by_physician_id`; a physician link without a creator is refused. Patient links have no download quota.
+
 ## Audit
 
 ### `integration_audit`

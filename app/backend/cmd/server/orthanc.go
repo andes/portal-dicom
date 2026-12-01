@@ -306,7 +306,7 @@ func (a *App) handleOrthancTokenCreate(w http.ResponseWriter, r *http.Request) {
 			reqBody.ExpiresInHours = int(time.Until(parsed).Hours())
 		}
 	}
-	shareURL, rawToken, expiresAt, _, err := a.createStudyShareLink(ctx, patientID, studyUID, reqBody.ViewerKind, "share", reqBody, r, maxExpiry)
+	shareURL, rawToken, expiresAt, _, err := a.createStudyShareLink(ctx, patientID, studyUID, reqBody.ViewerKind, "share", reqBody, r, maxExpiry, "")
 	if err != nil {
 		http.Error(w, "failed to create resource token", http.StatusInternalServerError)
 		return
@@ -417,7 +417,9 @@ func (a *App) studyShareLinkByToken(ctx context.Context, rawToken string) (study
 		       expires_at,
 		       revoked_at,
 		       COALESCE(recipient_label, ''),
-		       COALESCE(recipient_contact, '')
+		       COALESCE(recipient_contact, ''),
+		       allow_download,
+		       COALESCE(created_by_physician_id::text, '')
 		FROM study_share_links
 		WHERE token_hash = $1
 		ORDER BY created_at DESC, id DESC
@@ -435,6 +437,8 @@ func (a *App) studyShareLinkByToken(ctx context.Context, rawToken string) (study
 		&snapshot.RevokedAt,
 		&snapshot.RecipientLabel,
 		&snapshot.RecipientContact,
+		&snapshot.AllowDownload,
+		&snapshot.CreatedByPhysicianID,
 	)
 	return snapshot, err
 }

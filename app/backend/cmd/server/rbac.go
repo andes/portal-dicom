@@ -23,6 +23,7 @@ const (
 	ActionShareLinkCreate   ActionID = "share_link.create"
 	ActionShareLinkRevoke   ActionID = "share_link.revoke"
 	ActionShareLinkConsume  ActionID = "share_link.consume"
+	ActionShareLinkDownload ActionID = "share_link.download"
 	ActionUsageRead         ActionID = "usage.read"
 	ActionFeedbackCreate    ActionID = "feedback.create"
 	ActionFeedbackRead      ActionID = "feedback.read"
@@ -129,6 +130,17 @@ var actionCatalog = map[ActionID]Action{
 	},
 	ActionShareLinkConsume: {
 		ID:        ActionShareLinkConsume,
+		Resource:  "share_link",
+		Subjects:  []SubjectKind{SubjectPublic},
+		Mutating:  false,
+		Auditable: true,
+		Metered:   true,
+	},
+	// Recipient download of the study ZIP through a downloadable share link.
+	// Public (no session); the link itself is the credential. Professional
+	// weekly quota is charged to the link creator (see handleShareDownload).
+	ActionShareLinkDownload: {
+		ID:        ActionShareLinkDownload,
 		Resource:  "share_link",
 		Subjects:  []SubjectKind{SubjectPublic},
 		Mutating:  false,
