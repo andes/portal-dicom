@@ -241,6 +241,7 @@ func (a *App) handlePhysicianStudyShare(w http.ResponseWriter, r *http.Request) 
 		reqBody,
 		r,
 		time.Time{},
+		physicianID,
 	)
 	if err != nil {
 		http.Error(w, "failed to create share link", http.StatusInternalServerError)

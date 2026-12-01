@@ -205,6 +205,8 @@ func main() {
 	mux.HandleFunc("/api/orthanc-auth/tokens/validate", app.handleOrthancTokenValidation)
 	mux.HandleFunc("/api/orthanc-auth/user/get-profile", app.handleOrthancUserProfile)
 	mux.HandleFunc("/share", app.action(ActionShareLinkConsume, app.handleShareLanding))
+	mux.HandleFunc("/share/view", app.action(ActionShareLinkConsume, app.handleShareView))
+	mux.HandleFunc("/share/download", app.action(ActionShareLinkDownload, app.handleShareDownload))
 	mux.HandleFunc("/viewer-access/", app.handleViewerAccess)
 
 	if closer, ok := app.identitySource.(patientIdentitySourceCloser); ok {

@@ -2397,7 +2397,7 @@
         return response.json();
       }
 
-      async function createPatientStudyShare(studyInstanceUID, viewerKind = "stone", channel = "share") {
+      async function createPatientStudyShare(studyInstanceUID, viewerKind = "stone", channel = "share", allowDownload = false) {
         const response = await fetch("/api/patient/studies/" + encodeURIComponent(studyInstanceUID) + "/share", {
           method: "POST",
           headers: {
@@ -2406,7 +2406,8 @@
           },
           body: JSON.stringify({
             viewer: viewerKind,
-            channel
+            channel,
+            allow_download: allowDownload === true
           })
         });
 
@@ -2419,7 +2420,7 @@
         return response.json();
       }
 
-      async function createPhysicianStudyShare(studyInstanceUID, viewerKind = "stone", channel = "share") {
+      async function createPhysicianStudyShare(studyInstanceUID, viewerKind = "stone", channel = "share", allowDownload = false) {
         const response = await fetch("/api/physician/studies/" + encodeURIComponent(studyInstanceUID) + "/share", {
           method: "POST",
           headers: {
@@ -2428,7 +2429,8 @@
           },
           body: JSON.stringify({
             viewer: viewerKind,
-            channel
+            channel,
+            allow_download: allowDownload === true
           })
         });
 
@@ -3155,7 +3157,10 @@
           const originalLabel = shareButton.textContent;
           shareButton.textContent = "Preparando...";
           try {
-            const payload = await createPatientStudyShare(studyInstanceUID, viewerKind, "share");
+            // Confirm (OK = allow ZIP download, Cancel = view only). Placeholder UX until the
+            // share options are designed properly.
+            const allowDownload = window.confirm("¿Permitir que el destinatario también descargue el DICOM (ZIP)?\n\nAceptar: ver y descargar.\nCancelar: solo ver.");
+            const payload = await createPatientStudyShare(studyInstanceUID, viewerKind, "share", allowDownload);
             if (!payload.qr_code_data_url || !payload.share_url) {
               throw new Error("patient share payload incomplete");
             }
@@ -3244,7 +3249,10 @@
           const originalLabel = shareButton.textContent;
           shareButton.textContent = "Preparando...";
           try {
-            const payload = await createPhysicianStudyShare(studyInstanceUID, viewerKind, "share");
+            // Confirm (OK = allow ZIP download, Cancel = view only). Placeholder UX until the
+            // share options are designed properly.
+            const allowDownload = window.confirm("¿Permitir que el destinatario también descargue el DICOM (ZIP)?\n\nAceptar: ver y descargar.\nCancelar: solo ver.");
+            const payload = await createPhysicianStudyShare(studyInstanceUID, viewerKind, "share", allowDownload);
             if (!payload.qr_code_data_url || !payload.share_url) {
               throw new Error("physician share payload incomplete");
             }

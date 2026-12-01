@@ -14,18 +14,20 @@ import (
 )
 
 type studyShareLinkSnapshot struct {
-	ShareID          string
-	PatientID        string
-	StudyInstanceUID string
-	ViewerKind       string
-	Channel          string
-	Status           string
-	MaxUses          int
-	ConsumedUses     int
-	ExpiresAt        time.Time
-	RevokedAt        sql.NullTime
-	RecipientLabel   string
-	RecipientContact string
+	ShareID              string
+	PatientID            string
+	StudyInstanceUID     string
+	ViewerKind           string
+	Channel              string
+	Status               string
+	MaxUses              int
+	ConsumedUses         int
+	ExpiresAt            time.Time
+	RevokedAt            sql.NullTime
+	RecipientLabel       string
+	RecipientContact     string
+	AllowDownload        bool
+	CreatedByPhysicianID string
 }
 
 func normalizeStudyShareChannel(value string) string {
@@ -54,7 +56,11 @@ func buildStudyShareQRCodeDataURL(shareURL string) (string, error) {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), nil
 }
 
-func (a *App) createStudyShareLink(ctx context.Context, patientID, studyUID, viewerKind, channel string, reqBody PatientStudyShareRequest, r *http.Request, maxExpiresAt time.Time) (string, string, time.Time, int, error) {
+// createStudyShareLink persists a share link. patientID is set for patient links;
+// createdByPhysicianID is set for physician links (which have no owner row) and
+// identifies whose weekly download quota a recipient download is charged to.
+// reqBody.AllowDownload decides whether the link also allows the ZIP download.
+func (a *App) createStudyShareLink(ctx context.Context, patientID, studyUID, viewerKind, channel string, reqBody PatientStudyShareRequest, r *http.Request, maxExpiresAt time.Time, createdByPhysicianID string) (string, string, time.Time, int, error) {
 	rawToken, err := randomToken(32)
 	if err != nil {
 		return "", "", time.Time{}, 0, err
@@ -89,12 +95,14 @@ func (a *App) createStudyShareLink(ctx context.Context, patientID, studyUID, vie
 	_, err = a.db.ExecContext(ctx, `
 		INSERT INTO study_share_links (
 			token_hash, patient_id, study_instance_uid, viewer_kind, channel,
-			status, max_uses, consumed_uses, expires_at, recipient_label, recipient_contact
+			status, max_uses, consumed_uses, expires_at, recipient_label, recipient_contact,
+			allow_download, created_by_physician_id
 		) VALUES (
 			$1, CASE WHEN $2 = '' THEN NULL ELSE $2::uuid END, $3, $4, $5,
-			'active', $6, 0, $7, NULLIF($8, ''), NULLIF($9, '')
+			'active', $6, 0, $7, NULLIF($8, ''), NULLIF($9, ''),
+			$10, CASE WHEN $11 = '' THEN NULL ELSE $11::uuid END
 		)
-	`, tokenHash(rawToken), patientID, studyUID, viewerKind, channel, maxUses, expiresAt, strings.TrimSpace(reqBody.RecipientLabel), strings.TrimSpace(reqBody.RecipientContact))
+	`, tokenHash(rawToken), patientID, studyUID, viewerKind, channel, maxUses, expiresAt, strings.TrimSpace(reqBody.RecipientLabel), strings.TrimSpace(reqBody.RecipientContact), reqBody.AllowDownload, strings.TrimSpace(createdByPhysicianID))
 	if err != nil {
 		return "", "", time.Time{}, 0, err
 	}
@@ -156,6 +164,19 @@ func (a *App) consumeStudyShareLink(ctx context.Context, link studyShareLinkSnap
 }
 
 func (a *App) handleShareLanding(w http.ResponseWriter, r *http.Request) {
+	a.serveShareLink(w, r, true)
+}
+
+// handleShareView consumes a use and redirects to the viewer. It is the target
+// of the "Ver imágenes" action on the chooser page of downloadable links.
+func (a *App) handleShareView(w http.ResponseWriter, r *http.Request) {
+	a.serveShareLink(w, r, false)
+}
+
+// serveShareLink validates the link. With showChooser, downloadable links render
+// the chooser page without consuming a use; otherwise the link is consumed and
+// the recipient is redirected to the viewer (the pre-download behaviour).
+func (a *App) serveShareLink(w http.ResponseWriter, r *http.Request, showChooser bool) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -192,6 +213,13 @@ func (a *App) handleShareLanding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if showChooser && link.AllowDownload {
+		setActionDim(r.Context(), "study_uid", link.StudyInstanceUID)
+		setActionDim(r.Context(), "channel", link.Channel)
+		writeShareChooserPage(w, rawToken)
+		return
+	}
+
 	if err := a.consumeStudyShareLink(ctx, link); err != nil {
 		http.Error(w, "failed to consume share link", http.StatusInternalServerError)
 		return
@@ -202,6 +230,168 @@ func (a *App) handleShareLanding(w http.ResponseWriter, r *http.Request) {
 	setActionDim(r.Context(), "channel", link.Channel)
 	setShareLinkCookie(w, r, append(shareLinkTokensFromRequest(r), rawToken), link.ExpiresAt)
 	http.Redirect(w, r, studyShareTokenRedirectURL(rawToken, link), http.StatusFound)
+}
+
+// handleShareDownload streams the study ZIP to a recipient holding a downloadable
+// share link. Downloading does not consume a view use. The professional weekly
+// download quota is charged to the physician who created the link, at the same
+// point and with the same limit as the portal download (enforcePhysicianDownloadLimit).
+func (a *App) handleShareDownload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	rawToken := strings.TrimSpace(r.URL.Query().Get("t"))
+	if rawToken == "" {
+		http.Error(w, "missing share token", http.StatusBadRequest)
+		return
+	}
+
+	lookupCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	link, ok := a.loadUsableShareLink(lookupCtx, w, rawToken)
+	if !ok {
+		return
+	}
+	if !link.AllowDownload {
+		http.Error(w, "share link does not allow download", http.StatusForbidden)
+		return
+	}
+	studyUID := link.StudyInstanceUID
+	setActionDim(r.Context(), "study_uid", studyUID)
+	setActionDim(r.Context(), "channel", link.Channel)
+
+	quotaPhysicianID, quotaApplies, ok := shareDownloadQuotaOwner(link)
+	if !ok {
+		a.log("error", "share_download_creator_missing", map[string]any{
+			"share_id":           link.ShareID,
+			"study_instance_uid": studyUID,
+		})
+		http.Error(w, "share link download not available", http.StatusForbidden)
+		return
+	}
+
+	isLocal, err := a.isStudyAvailableLocal(lookupCtx, studyUID)
+	if err != nil {
+		http.Error(w, "failed to validate share study", http.StatusInternalServerError)
+		return
+	}
+	if !isLocal {
+		http.Error(w, "study not available for share download", http.StatusNotFound)
+		return
+	}
+
+	var quotaUsed, quotaLimit int
+	if quotaApplies {
+		used, limit, allowed, err := a.enforcePhysicianDownloadLimit(lookupCtx, quotaPhysicianID, studyUID)
+		if err != nil {
+			a.log("error", "share_download_limit_check_failed", map[string]any{
+				"share_id":           link.ShareID,
+				"physician_id":       quotaPhysicianID,
+				"study_instance_uid": studyUID,
+				"error":              err.Error(),
+			})
+			http.Error(w, "failed to validate physician download limit", http.StatusInternalServerError)
+			return
+		}
+		if !allowed {
+			a.log("info", "share_download_limit_reached", map[string]any{
+				"share_id":           link.ShareID,
+				"physician_id":       quotaPhysicianID,
+				"weekly_limit":       limit,
+				"downloads_used":     used,
+				"study_instance_uid": studyUID,
+			})
+			http.Error(w, "weekly physician download limit reached", http.StatusTooManyRequests)
+			return
+		}
+		quotaUsed, quotaLimit = used, limit
+	}
+
+	if err := a.streamStudyArchiveByUID(r.Context(), w, studyUID); err != nil {
+		a.log("error", "share_download_failed", map[string]any{
+			"share_id":           link.ShareID,
+			"study_instance_uid": studyUID,
+			"error":              err.Error(),
+		})
+		http.Error(w, "failed to download study archive", http.StatusBadGateway)
+		return
+	}
+
+	a.log("info", "share_download_completed", map[string]any{
+		"share_id":           link.ShareID,
+		"physician_id":       quotaPhysicianID,
+		"study_instance_uid": studyUID,
+		"weekly_limit":       quotaLimit,
+		"downloads_used":     quotaUsed,
+	})
+}
+
+// loadUsableShareLink loads the link by token. On failure it writes an error
+// response and returns false. It does not consume a use.
+func (a *App) loadUsableShareLink(ctx context.Context, w http.ResponseWriter, rawToken string) (studyShareLinkSnapshot, bool) {
+	link, err := a.studyShareLinkByToken(ctx, rawToken)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "share link not found", http.StatusNotFound)
+			return studyShareLinkSnapshot{}, false
+		}
+		http.Error(w, "failed to load share link", http.StatusInternalServerError)
+		return studyShareLinkSnapshot{}, false
+	}
+	if validation, denied := validateStudyShareLink(link, time.Now().UTC()); denied {
+		statusCode := validation.HTTPStatus
+		if statusCode == 0 {
+			statusCode = http.StatusForbidden
+		}
+		http.Error(w, validation.Message, statusCode)
+		return studyShareLinkSnapshot{}, false
+	}
+	return link, true
+}
+
+// shareDownloadQuotaOwner decides whose weekly professional download quota a
+// download through this link is charged to. Patient links (patient_id set) have
+// no quota, as patients do not have one. Physician links (no owner row) are
+// charged to their creator. A physician link without a known creator is refused
+// (fail closed), e.g. after the creator was deleted.
+func shareDownloadQuotaOwner(link studyShareLinkSnapshot) (physicianID string, quotaApplies bool, ok bool) {
+	if link.PatientID != "" {
+		return "", false, true
+	}
+	if strings.TrimSpace(link.CreatedByPhysicianID) == "" {
+		return "", false, false
+	}
+	return strings.TrimSpace(link.CreatedByPhysicianID), true, true
+}
+
+// writeShareChooserPage renders the page shown for downloadable links: the
+// recipient picks between viewing (consumes a use) and downloading the ZIP.
+func writeShareChooserPage(w http.ResponseWriter, rawToken string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, shareChooserHTML(rawToken))
+}
+
+func shareChooserHTML(rawToken string) string {
+	token := url.QueryEscape(rawToken)
+	return `<!doctype html><html lang="es"><head><meta charset="utf-8">` +
+		`<meta name="viewport" content="width=device-width, initial-scale=1">` +
+		`<title>Estudio compartido</title></head><body>` +
+		`<h1>Estudio compartido</h1>` +
+		`<p>Elija cómo acceder al estudio.</p>` +
+		`<p><a href="` + escapeShareHTML("/share/view?t="+token) + `">Ver imágenes</a></p>` +
+		`<p><a href="` + escapeShareHTML("/share/download?t="+token) + `">Descargar DICOM (ZIP)</a></p>` +
+		`</body></html>`
+}
+
+var shareHTMLEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;")
+
+func escapeShareHTML(value string) string {
+	return shareHTMLEscaper.Replace(value)
 }
 
 func setShareLinkCookie(w http.ResponseWriter, r *http.Request, tokens []string, expiresAt time.Time) {
